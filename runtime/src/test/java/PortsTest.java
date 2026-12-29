@@ -18,11 +18,11 @@ public class PortsTest {
         File base = directory.getRoot();
         File stale = new File(base, "probe.partial/jdk/lib/modules");
         Files.createDirectories(stale.getParentFile().toPath());
-        Files.writeString(stale.toPath(), "partial");
+        Files.write(stale.toPath(), "partial".getBytes());
         File ready = Ports.install(base, System.out::println);
         assertFalse(stale.exists());
         assertTrue(new File(ready, "jdk/lib/modules").length() > 1000000);
-        assertTrue(Files.readString(new File(ready, "jdk/release").toPath()).contains("21.0.1"));
+        assertTrue(new String(Files.readAllBytes(new File(ready, "jdk/release").toPath())).contains("21.0.1"));
         for (String name : new String[]{"core.jar","gl.jar","liblwjgl.so","liblwjgl_opengl.so",
                 "libmobileglues.so","jdk/lib/libjli.so","jdk/lib/server/libjvm.so"}) {
             assertTrue(name, new File(ready, name).isFile());

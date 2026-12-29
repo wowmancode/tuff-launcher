@@ -1,5 +1,6 @@
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 android {
+    defaultConfig { versionCode 1; versionName "0.1.0-probe" }
     buildFeatures { compose true }
     packaging { jniLibs.useLegacyPackaging = true }
     androidResources { noCompress += ['jar', 'modules'] }
