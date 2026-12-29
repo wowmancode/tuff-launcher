@@ -1,0 +1,169 @@
+#include <jni.h>
+#include <assert.h>
+#include <dlfcn.h>
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <EGL/egl.h>
+#ifdef GLES_TEST
+#include <GLES2/gl2.h>
+#endif
+
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <android/rect.h>
+#include <string.h>
+#include <environ/environ.h>
+#include <android/dlext.h>
+#include "utils.h"
+#include "ctxbridges/bridge_tbl.h"
+
+#define GLFW_CLIENT_API 0x22001
+/* Consider GLFW_NO_API as Vulkan API */
+#define GLFW_NO_API 0
+#define GLFW_OPENGL_API 0x30001
+
+// This means that the function is an external API and that it will be used
+#define EXTERNAL_API __attribute__((used))
+// This means that you are forced to have this function/variable for ABI compatibility
+#define ABI_COMPAT __attribute__((unused))
+
+
+struct PotatoBridge {
+
+    /* EGLContext */ void* eglContext;
+    /* EGLDisplay */ void* eglDisplay;
+    /* EGLSurface */ void* eglSurface;
+/*
+    void* eglSurfaceRead;
+    void* eglSurfaceDraw;
+*/
+};
+EGLConfig config;
+struct PotatoBridge potatoBridge;
+
+#include "ctxbridges/egl_loader.h"
+
+#define RENDERER_GL4ES 1
+#define RENDERER_VK_ZINK 2
+#define RENDERER_VULKAN 4
+
+EXTERNAL_API void pojavTerminate() {
+    printf("EGLBridge: Terminating\n");
+
+    switch (pojav_environ->config_renderer) {
+        case RENDERER_GL4ES: {
+            eglMakeCurrent_p(potatoBridge.eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            eglDestroySurface_p(potatoBridge.eglDisplay, potatoBridge.eglSurface);
+            eglDestroyContext_p(potatoBridge.eglDisplay, potatoBridge.eglContext);
+            eglTerminate_p(potatoBridge.eglDisplay);
+            eglReleaseThread_p();
+
+            potatoBridge.eglContext = EGL_NO_CONTEXT;
+            potatoBridge.eglDisplay = EGL_NO_DISPLAY;
+            potatoBridge.eglSurface = EGL_NO_SURFACE;
+        } break;
+
+            //case RENDERER_VIRGL:
+        case RENDERER_VK_ZINK: {
+            // Nothing to do here
+        } break;
+    }
+}
+
+JNIEXPORT void JNICALL Java_net_kdt_pojavlaunch_utils_JREUtils_setupBridgeWindow(JNIEnv* env, ABI_COMPAT jclass clazz, jobject surface) {
+    pojav_environ->pojavWindow = ANativeWindow_fromSurface(env, surface);
+    if(br_setup_window != NULL) br_setup_window();
+}
+
+
+JNIEXPORT void JNICALL
+Java_net_kdt_pojavlaunch_utils_JREUtils_releaseBridgeWindow(ABI_COMPAT JNIEnv *env, ABI_COMPAT jclass clazz) {
+    ANativeWindow_release(pojav_environ->pojavWindow);
+}
+
+EXTERNAL_API void* pojavGetCurrentContext() {
+    return br_get_current();
+}
+
+int pojavInitOpenGL() {
+    // Only affects GL4ES as of now
+    const char *forceVsync = getenv("FORCE_VSYNC");
+    if (strcmp(forceVsync, "true") == 0)
+        pojav_environ->force_vsync = true;
+
+    // NOTE: Override for now.
+    const char *renderer = getenv("AMETHYST_RENDERER");
+    if (strncmp("opengles", renderer, 8) == 0) {
+        pojav_environ->config_renderer = RENDERER_GL4ES;
+        set_gl_bridge_tbl();
+    } else return 0;
+    if (!br_init()) return 0;
+    br_setup_window();
+    return 1;
+}
+
+extern void updateMonitorSize(int width, int height);
+
+EXTERNAL_API int pojavInit() {
+    pojav_environ->glfwThreadVmEnv = get_attached_env(pojav_environ->runtimeJavaVMPtr);
+    if(pojav_environ->glfwThreadVmEnv == NULL) {
+        printf("Failed to attach Java-side JNIEnv to GLFW thread\n");
+        return 0;
+    }
+    ANativeWindow_acquire(pojav_environ->pojavWindow);
+    pojav_environ->savedWidth = ANativeWindow_getWidth(pojav_environ->pojavWindow);
+    pojav_environ->savedHeight = ANativeWindow_getHeight(pojav_environ->pojavWindow);
+    ANativeWindow_setBuffersGeometry(pojav_environ->pojavWindow,pojav_environ->savedWidth,pojav_environ->savedHeight,AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
+    updateMonitorSize(pojav_environ->savedWidth, pojav_environ->savedHeight);
+    return pojavInitOpenGL();
+}
+
+EXTERNAL_API void pojavSetWindowHint(int hint, int value) {
+    if (hint != GLFW_CLIENT_API) return;
+    switch (value) {
+        case GLFW_NO_API:
+            pojav_environ->config_renderer = RENDERER_VULKAN;
+            /* Nothing to do: initialization is handled in Java-side */
+            // pojavInitVulkan();
+            break;
+        case GLFW_OPENGL_API: {
+            const char *renderer = getenv("AMETHYST_RENDERER");
+            if (strncmp(renderer, "opengles", 8) == 0) {
+                pojav_environ->config_renderer = RENDERER_GL4ES;
+            }
+            /* Nothing to do: initialization is called in pojavCreateContext */
+            // pojavInitOpenGL();
+            break;
+        }
+        default:
+            printf("GLFW: Unimplemented API 0x%x\n", value);
+            abort();
+    }
+}
+
+EXTERNAL_API void pojavSwapBuffers() {
+    br_swap_buffers();
+}
+
+
+EXTERNAL_API void pojavMakeCurrent(void* window) {
+    br_make_current((basic_render_window_t*)window);
+}
+
+EXTERNAL_API void* pojavCreateContext(void* contextSrc) {
+    if (pojav_environ->config_renderer == RENDERER_VULKAN) {
+        return (void *) pojav_environ->pojavWindow;
+    }
+    return br_init_context((basic_render_window_t*)contextSrc);
+}
+
+EXTERNAL_API void pojavSwapInterval(int interval) {
+    br_swap_interval(interval);
+}
+

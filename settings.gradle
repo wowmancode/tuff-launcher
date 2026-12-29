@@ -1,0 +1,4 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = 'TuffLauncher'
+include ':app', ':bridge', ':runtime', ':lwjgl', ':renderers'

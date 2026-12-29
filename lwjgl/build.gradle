@@ -1,0 +1,32 @@
+// OpenJDK consumes JVM bytecode. Keep these classes off ART's dex path.
+def jars = ['lwjgl.jar':'c26bc7db30a3414d907530eb3128c582612c10674328408e560feb5444ceefd1',
+            'lwjgl-3.3.3-merged-modules.jar':'0a97734791d9ccff1ac86db466f6aeabcf98189f9f17408b376163b63fb478ba']
+def libs = file("$buildDir/compilePorts")
+def fetch = tasks.register('fetchBindings') {
+    inputs.properties(jars)
+    outputs.dir(libs)
+    doLast {
+        libs.mkdirs()
+        jars.each { name, hash ->
+            def url = "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/$name"
+            def bytes = new URL(url).bytes
+            if (java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString() != hash)
+                throw new GradleException("Checksum mismatch for $name")
+            new File(libs, name).bytes = bytes
+        }
+    }
+}
+def compileProbe = tasks.register('compileProbe', JavaCompile) {
+    dependsOn fetch
+    source 'src/probe'
+    classpath = files(jars.keySet().collect { new File(libs, it) })
+    destinationDirectory.set(file("$buildDir/probeClasses"))
+    options.release.set(17)
+}
+def pack = tasks.register('probeJar', Jar) {
+    from compileProbe
+    archiveFileName.set('triangle.jar')
+    destinationDirectory.set(file("$buildDir/probeAssets"))
+}
+android.sourceSets.main.assets.srcDir("$buildDir/probeAssets")
+preBuild.dependsOn pack
